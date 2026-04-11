@@ -3,46 +3,51 @@ import CoreData
 
 struct BusinessCardListView: View {
     @Environment(\.managedObjectContext) private var viewContext
+    @EnvironmentObject var userSettings: UserSettings
 
+    // Separate FetchRequest for today count only
     @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \BusinessCardEntity.createdAt, ascending: false)],
-        animation: .default
+        sortDescriptors: [],
+        predicate: NSPredicate(
+            format: "createdAt >= %@ AND createdAt < %@",
+            Calendar.current.startOfDay(for: Date()) as CVarArg,
+            Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))! as CVarArg
+        )
     )
-    private var cards: FetchedResults<BusinessCardEntity>
+    private var todayCards: FetchedResults<BusinessCardEntity>
+
+    // Separate FetchRequest for CSV export (all records, no filter)
+    @FetchRequest(
+        sortDescriptors: [NSSortDescriptor(keyPath: \BusinessCardEntity.createdAt, ascending: false)]
+    )
+    private var allCardsForExport: FetchedResults<BusinessCardEntity>
 
     @State private var searchText = ""
+    @State private var debouncedSearch = ""
+    @State private var searchTask: Task<Void, Never>?
     @State private var showingAddForm = false
     @State private var selectedCard: BusinessCardEntity?
     @State private var showingShareSheet = false
     @State private var csvURL: URL?
 
-    var filteredCards: [BusinessCardEntity] {
-        cards.filter { c in
-            searchText.isEmpty ||
-                (c.name ?? "").localizedCaseInsensitiveContains(searchText) ||
-                (c.organization ?? "").localizedCaseInsensitiveContains(searchText) ||
-                (c.title_ ?? "").localizedCaseInsensitiveContains(searchText)
-        }
-    }
-
-    var todayCount: Int {
-        cards.filter { ($0.createdAt ?? Date()).isToday }.count
-    }
+    var todayCount: Int { todayCards.count }
 
     var body: some View {
         NavigationView {
             ZStack(alignment: .bottomTrailing) {
                 Color(.systemGroupedBackground).ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    // Header
+                BusinessCardListContent(
+                    searchText: debouncedSearch,
+                    onSelect: { card in selectedCard = card }
+                ) {
                     VStack(spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("명함관리")
-                                    .font(.system(size: 24, weight: .bold))
+                                    .font(.system(size: 32, weight: .bold))
                                     .foregroundColor(.white)
-                                Text("익산시의원 이도현")
+                                Text("\(userSettings.userTitle) \(userSettings.userName)")
                                     .font(.system(size: 13))
                                     .foregroundColor(.white.opacity(0.8))
                             }
@@ -60,10 +65,8 @@ struct BusinessCardListView: View {
                             .cornerRadius(10)
                         }
 
-                        // Search Bar
                         HStack {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundColor(.gray)
+                            Image(systemName: "magnifyingglass").foregroundColor(.gray)
                             TextField("이름, 소속, 직함으로 검색", text: $searchText)
                                 .font(.system(size: 15))
                         }
@@ -71,39 +74,20 @@ struct BusinessCardListView: View {
                         .padding(.vertical, 10)
                         .background(Color(.systemBackground))
                         .cornerRadius(10)
+                        .onChange(of: searchText) { _, value in
+                            searchTask?.cancel()
+                            searchTask = Task {
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                if !Task.isCancelled {
+                                    await MainActor.run { debouncedSearch = value }
+                                }
+                            }
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 16)
                     .padding(.bottom, 16)
                     .background(Color.navy)
-
-                    // List
-                    if filteredCards.isEmpty {
-                        VStack(spacing: 16) {
-                            Spacer()
-                            Image(systemName: "creditcard.and.123")
-                                .font(.system(size: 48))
-                                .foregroundColor(.gray.opacity(0.5))
-                            Text("명함 내역이 없습니다")
-                                .font(.system(size: 16))
-                                .foregroundColor(.gray)
-                            Spacer()
-                        }
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 12) {
-                                ForEach(filteredCards, id: \.id) { card in
-                                    BusinessCardCard(card: card)
-                                        .onTapGesture {
-                                            selectedCard = card
-                                        }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 16)
-                            .padding(.bottom, 80)
-                        }
-                    }
                 }
 
                 // FAB
@@ -143,10 +127,68 @@ struct BusinessCardListView: View {
     }
 
     private func exportCSV() {
-        let allCards = Array(cards)
+        let allCards = Array(allCardsForExport)
         if let url = CSVExporter.exportBusinessCards(allCards) {
             csvURL = url
             showingShareSheet = true
+        }
+    }
+}
+
+// MARK: - Business Card List Content (inner view with dynamic FetchRequest)
+struct BusinessCardListContent<Header: View>: View {
+    @Environment(\.managedObjectContext) private var viewContext
+    @FetchRequest var cards: FetchedResults<BusinessCardEntity>
+
+    var onSelect: (BusinessCardEntity) -> Void
+    let header: Header
+
+    init(searchText: String, onSelect: @escaping (BusinessCardEntity) -> Void, @ViewBuilder header: () -> Header) {
+        self.onSelect = onSelect
+        self.header = header()
+
+        let predicate: NSPredicate? = searchText.isEmpty
+            ? nil
+            : NSPredicate(
+                format: "name CONTAINS[cd] %@ OR organization CONTAINS[cd] %@",
+                searchText, searchText
+            )
+
+        _cards = FetchRequest(
+            sortDescriptors: [NSSortDescriptor(keyPath: \BusinessCardEntity.createdAt, ascending: false)],
+            predicate: predicate,
+            animation: .default
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                header  // 헤더가 목록과 함께 스크롤
+
+                if cards.isEmpty {
+                    VStack(spacing: 16) {
+                        Image(systemName: "creditcard.and.123")
+                            .font(.system(size: 48))
+                            .foregroundColor(.gray.opacity(0.5))
+                        Text("명함 내역이 없습니다")
+                            .font(.system(size: 16))
+                            .foregroundColor(.gray)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 80)
+                } else {
+                    LazyVStack(spacing: 12) {
+                        ForEach(cards, id: \.id) { card in
+                            BusinessCardCard(card: card)
+                                .onTapGesture { onSelect(card) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 16)
+                    .padding(.bottom, 80)
+                }
+            }
         }
     }
 }

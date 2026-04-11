@@ -1,38 +1,16 @@
 import SwiftUI
 import CoreData
+import UIKit
 
+// MARK: - Main View
 struct PetitionListView: View {
-    @Environment(\.managedObjectContext) private var viewContext
+    @EnvironmentObject var userSettings: UserSettings
+    @StateObject private var viewModel = PetitionViewModel()
 
-    @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \PetitionEntity.date, ascending: false)],
-        animation: .default
-    )
-    private var petitions: FetchedResults<PetitionEntity>
-
-    @State private var searchText = ""
-    @State private var selectedStatus = "전체"
-    @State private var showingAddForm = false
     @State private var selectedPetition: PetitionEntity?
+    @State private var showingAddForm = false
     @State private var showingShareSheet = false
     @State private var csvURL: URL?
-
-    let statusFilters = ["전체", "접수", "진행중", "해결"]
-
-    var filteredPetitions: [PetitionEntity] {
-        petitions.filter { p in
-            let matchesSearch = searchText.isEmpty ||
-                (p.name ?? "").localizedCaseInsensitiveContains(searchText) ||
-                (p.region ?? "").localizedCaseInsensitiveContains(searchText) ||
-                (p.content ?? "").localizedCaseInsensitiveContains(searchText)
-            let matchesStatus = selectedStatus == "전체" || p.status == selectedStatus
-            return matchesSearch && matchesStatus
-        }
-    }
-
-    var todayCount: Int {
-        petitions.filter { ($0.date ?? Date()).isToday }.count
-    }
 
     var body: some View {
         NavigationView {
@@ -40,14 +18,14 @@ struct PetitionListView: View {
                 Color(.systemGroupedBackground).ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // Header
+                    // ── 헤더 (네이비) ──
                     VStack(spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("민원관리")
-                                    .font(.system(size: 24, weight: .bold))
+                                    .font(.system(size: 32, weight: .bold))
                                     .foregroundColor(.white)
-                                Text("익산시의원 이도현")
+                                Text("\(userSettings.userTitle) \(userSettings.userName)")
                                     .font(.system(size: 13))
                                     .foregroundColor(.white.opacity(0.8))
                             }
@@ -56,7 +34,7 @@ struct PetitionListView: View {
                                 Text("오늘 민원")
                                     .font(.system(size: 12))
                                     .foregroundColor(.white.opacity(0.8))
-                                Text("\(todayCount)건")
+                                Text("\(viewModel.todayCount)건")
                                     .font(.system(size: 28, weight: .bold))
                                     .foregroundColor(.white)
                             }
@@ -65,11 +43,10 @@ struct PetitionListView: View {
                             .cornerRadius(10)
                         }
 
-                        // Search Bar
+                        // 검색창
                         HStack {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundColor(.gray)
-                            TextField("이름, 지역, 내용으로 검색", text: $searchText)
+                            Image(systemName: "magnifyingglass").foregroundColor(.gray)
+                            TextField("이름, 지역, 내용으로 검색", text: $viewModel.searchText)
                                 .font(.system(size: 15))
                         }
                         .padding(.horizontal, 12)
@@ -77,17 +54,19 @@ struct PetitionListView: View {
                         .background(Color(.systemBackground))
                         .cornerRadius(10)
 
-                        // Filter Buttons
+                        // 상태 필터
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(statusFilters, id: \.self) { filter in
-                                    Button(action: { selectedStatus = filter }) {
+                                ForEach(viewModel.statusFilters, id: \.self) { filter in
+                                    Button(action: { viewModel.selectedStatus = filter }) {
                                         Text(filter)
                                             .font(.system(size: 13, weight: .medium))
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 7)
-                                            .background(selectedStatus == filter ? Color.white : Color.white.opacity(0.2))
-                                            .foregroundColor(selectedStatus == filter ? .navy : .white)
+                                            .background(viewModel.selectedStatus == filter
+                                                        ? Color.white : Color.white.opacity(0.2))
+                                            .foregroundColor(viewModel.selectedStatus == filter
+                                                            ? .navy : .white)
                                             .cornerRadius(20)
                                     }
                                 }
@@ -99,31 +78,21 @@ struct PetitionListView: View {
                     .padding(.bottom, 16)
                     .background(Color.navy)
 
-                    // List
-                    if filteredPetitions.isEmpty {
+                    // ── UITableView ──
+                    if viewModel.petitions.isEmpty {
                         VStack(spacing: 16) {
                             Spacer()
                             Image(systemName: "doc.text.magnifyingglass")
                                 .font(.system(size: 48))
-                                .foregroundColor(.gray.opacity(0.5))
+                                .foregroundColor(.gray.opacity(0.4))
                             Text("민원 내역이 없습니다")
                                 .font(.system(size: 16))
                                 .foregroundColor(.gray)
                             Spacer()
                         }
                     } else {
-                        ScrollView {
-                            LazyVStack(spacing: 12) {
-                                ForEach(filteredPetitions, id: \.id) { petition in
-                                    PetitionCard(petition: petition)
-                                        .onTapGesture {
-                                            selectedPetition = petition
-                                        }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 16)
-                            .padding(.bottom, 80)
+                        PetitionTableView(petitions: viewModel.petitions) { petition in
+                            selectedPetition = petition
                         }
                     }
                 }
@@ -145,88 +114,216 @@ struct PetitionListView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(action: exportCSV) {
-                        Image(systemName: "square.and.arrow.up")
-                            .foregroundColor(.navy)
+                        Image(systemName: "square.and.arrow.up").foregroundColor(.navy)
                     }
                 }
             }
-            .sheet(isPresented: $showingAddForm) {
-                PetitionFormView(petition: nil)
-            }
-            .sheet(item: $selectedPetition) { petition in
-                PetitionDetailView(petition: petition)
-            }
+            .sheet(isPresented: $showingAddForm) { PetitionFormView(petition: nil) }
+            .sheet(item: $selectedPetition) { PetitionDetailView(petition: $0) }
             .sheet(isPresented: $showingShareSheet) {
-                if let url = csvURL {
-                    ShareSheet(items: [url])
-                }
+                if let url = csvURL { ShareSheet(items: [url]) }
             }
         }
     }
 
     private func exportCSV() {
-        let allPetitions = Array(petitions)
-        if let url = CSVExporter.exportPetitions(allPetitions) {
+        if let url = viewModel.exportCSV() {
             csvURL = url
             showingShareSheet = true
         }
     }
 }
 
-// MARK: - Petition Card
-struct PetitionCard: View {
-    let petition: PetitionEntity
+// MARK: - UITableView Wrapper
+struct PetitionTableView: UIViewRepresentable {
+    let petitions: [PetitionEntity]
+    let onSelect: (PetitionEntity) -> Void
 
-    var statusColor: Color {
-        switch petition.status {
-        case "접수": return .blue
-        case "진행중": return .orange
-        case "해결": return .green
-        default: return .gray
-        }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(petitions: petitions, onSelect: onSelect)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(petition.name ?? "")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.primary)
-                    HStack(spacing: 6) {
-                        Image(systemName: "mappin.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.navy)
-                        Text(petition.region ?? "")
-                            .font(.system(size: 13))
-                            .foregroundColor(.secondary)
-                    }
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 6) {
-                    Text(petition.status ?? "")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(statusColor.opacity(0.15))
-                        .foregroundColor(statusColor)
-                        .cornerRadius(20)
-                    Text((petition.date ?? Date()).koreanFormatted)
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                }
-            }
+    func makeUIView(context: Context) -> UITableView {
+        let tv = UITableView(frame: .zero, style: .insetGrouped)
+        tv.register(PetitionCell.self, forCellReuseIdentifier: PetitionCell.reuseID)
+        tv.dataSource = context.coordinator
+        tv.delegate   = context.coordinator
+        tv.backgroundColor = UIColor.systemGroupedBackground
+        tv.separatorStyle  = .none
+        tv.rowHeight           = UITableView.automaticDimension
+        tv.estimatedRowHeight  = 110
+        tv.contentInset        = UIEdgeInsets(top: 0, left: 0, bottom: 80, right: 0)
+        return tv
+    }
 
-            Divider()
+    func updateUIView(_ tv: UITableView, context: Context) {
+        context.coordinator.petitions = petitions
+        context.coordinator.onSelect  = onSelect
+        tv.reloadData()
+    }
 
-            Text(petition.content ?? "")
-                .font(.system(size: 14))
-                .foregroundColor(.secondary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+    // MARK: Coordinator
+    class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
+        var petitions: [PetitionEntity]
+        var onSelect: (PetitionEntity) -> Void
+
+        init(petitions: [PetitionEntity], onSelect: @escaping (PetitionEntity) -> Void) {
+            self.petitions = petitions
+            self.onSelect  = onSelect
         }
-        .padding(14)
-        .councilCardStyle()
+
+        func tableView(_ tv: UITableView, numberOfRowsInSection section: Int) -> Int {
+            petitions.count
+        }
+
+        func tableView(_ tv: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+            let cell = tv.dequeueReusableCell(withIdentifier: PetitionCell.reuseID,
+                                              for: indexPath) as! PetitionCell
+            cell.configure(with: petitions[indexPath.row])
+            return cell
+        }
+
+        func tableView(_ tv: UITableView, didSelectRowAt indexPath: IndexPath) {
+            tv.deselectRow(at: indexPath, animated: true)
+            onSelect(petitions[indexPath.row])
+        }
+    }
+}
+
+// MARK: - UITableViewCell
+final class PetitionCell: UITableViewCell {
+    static let reuseID = "PetitionCell"
+
+    // ── 서브뷰 ──
+    private let card        = UIView()
+    private let nameLabel   = UILabel()
+    private let regionLabel = UILabel()
+    private let statusBadge = BadgeLabel()
+    private let dateLabel   = UILabel()
+    private let separator   = UIView()
+    private let contentLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        setupUI()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setupUI() {
+        backgroundColor = .clear
+        selectionStyle  = .none
+
+        // 카드 배경
+        card.backgroundColor = .systemBackground
+        card.layer.cornerRadius  = 12
+        card.layer.shadowColor   = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.06
+        card.layer.shadowRadius  = 4
+        card.layer.shadowOffset  = CGSize(width: 0, height: 2)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(card)
+
+        // 이름
+        nameLabel.font = .systemFont(ofSize: 16, weight: .bold)
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        // 지역
+        regionLabel.font      = .systemFont(ofSize: 13)
+        regionLabel.textColor = .secondaryLabel
+        regionLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        // 상태 뱃지
+        statusBadge.font              = .systemFont(ofSize: 12, weight: .semibold)
+        statusBadge.textAlignment     = .center
+        statusBadge.layer.cornerRadius = 10
+        statusBadge.layer.masksToBounds = true
+        statusBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        // 날짜
+        dateLabel.font          = .systemFont(ofSize: 11)
+        dateLabel.textColor     = .secondaryLabel
+        dateLabel.textAlignment = .right
+        dateLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        // 구분선
+        separator.backgroundColor = UIColor.separator.withAlphaComponent(0.4)
+        separator.translatesAutoresizingMaskIntoConstraints = false
+
+        // 내용 미리보기
+        contentLabel.font           = .systemFont(ofSize: 14)
+        contentLabel.textColor      = .secondaryLabel
+        contentLabel.numberOfLines  = 2
+        contentLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        [nameLabel, regionLabel, statusBadge, dateLabel, separator, contentLabel]
+            .forEach { card.addSubview($0) }
+
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+
+            nameLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            nameLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusBadge.leadingAnchor, constant: -8),
+
+            regionLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
+            regionLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+
+            statusBadge.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            statusBadge.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+
+            dateLabel.topAnchor.constraint(equalTo: statusBadge.bottomAnchor, constant: 4),
+            dateLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+
+            separator.topAnchor.constraint(equalTo: regionLabel.bottomAnchor, constant: 10),
+            separator.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            separator.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            separator.heightAnchor.constraint(equalToConstant: 0.5),
+
+            contentLabel.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 8),
+            contentLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            contentLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            contentLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+        ])
+    }
+
+    func configure(with p: PetitionEntity) {
+        nameLabel.text    = p.name ?? ""
+        regionLabel.text  = "📍 \(p.region ?? "")"
+        contentLabel.text = p.content ?? ""
+        dateLabel.text    = (p.date ?? Date()).koreanFormatted
+
+        let status = p.status ?? ""
+        statusBadge.text = status
+        switch status {
+        case "접수":
+            statusBadge.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.12)
+            statusBadge.textColor       = .systemBlue
+        case "진행중":
+            statusBadge.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.12)
+            statusBadge.textColor       = .systemOrange
+        case "해결":
+            statusBadge.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.12)
+            statusBadge.textColor       = .systemGreen
+        default:
+            statusBadge.backgroundColor = UIColor.systemGray.withAlphaComponent(0.12)
+            statusBadge.textColor       = .systemGray
+        }
+    }
+}
+
+// 상태 뱃지 패딩용 UILabel 서브클래스
+private final class BadgeLabel: UILabel {
+    private let insets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: insets))
+    }
+    override var intrinsicContentSize: CGSize {
+        let s = super.intrinsicContentSize
+        return CGSize(width: s.width + insets.left + insets.right,
+                      height: s.height + insets.top + insets.bottom)
     }
 }
 

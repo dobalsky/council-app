@@ -2,6 +2,8 @@ import SwiftUI
 import CoreData
 
 struct ContentView: View {
+    @StateObject var userSettings = UserSettings()
+
     var body: some View {
         TabView {
             PetitionListView()
@@ -19,12 +21,30 @@ struct ContentView: View {
                     Label("전화기록", systemImage: "phone.fill")
                 }
 
+            ScheduleListView()
+                .tabItem {
+                    Label("일정", systemImage: "calendar")
+                }
+
             SMSView()
                 .tabItem {
                     Label("문자발송", systemImage: "message.fill")
                 }
+
+            SettingsView()
+                .tabItem {
+                    Label("설정", systemImage: "gearshape.fill")
+                }
         }
         .accentColor(.navy)
+        .environmentObject(userSettings)
+        .sheet(isPresented: .init(
+            get: { !userSettings.hasCompletedSetup },
+            set: { _ in }
+        )) {
+            OnboardingView()
+                .environmentObject(userSettings)
+        }
     }
 }
 

@@ -121,7 +121,24 @@ struct PersistenceController {
 
         callRecordEntity.properties = [c_id, c_name, c_phone, c_date, c_content, c_favorability, c_memo, c_createdAt]
 
-        model.entities = [petitionEntity, businessCardEntity, callRecordEntity]
+        // MARK: ScheduleEntity
+        let scheduleEntity = NSEntityDescription()
+        scheduleEntity.name = "ScheduleEntity"
+        scheduleEntity.managedObjectClassName = "ScheduleEntity"
+
+        let s_id = makeAttribute("id", type: .UUIDAttributeType, optional: false)
+        let s_title = makeAttribute("title", type: .stringAttributeType, optional: false, defaultValue: "")
+        let s_scheduleDate = makeAttribute("scheduleDate", type: .dateAttributeType, optional: false)
+        let s_endDate = makeAttribute("endDate", type: .dateAttributeType, optional: false)
+        let s_location = makeAttribute("location", type: .stringAttributeType, optional: false, defaultValue: "")
+        let s_notes = makeAttribute("notes", type: .stringAttributeType, optional: false, defaultValue: "")
+        let s_category = makeAttribute("category", type: .stringAttributeType, optional: false, defaultValue: "개인")
+        let s_relatedName = makeAttribute("relatedName", type: .stringAttributeType, optional: false, defaultValue: "")
+        let s_createdAt = makeAttribute("createdAt", type: .dateAttributeType, optional: false)
+
+        scheduleEntity.properties = [s_id, s_title, s_scheduleDate, s_endDate, s_location, s_notes, s_category, s_relatedName, s_createdAt]
+
+        model.entities = [petitionEntity, businessCardEntity, callRecordEntity, scheduleEntity]
         return model
     }
 

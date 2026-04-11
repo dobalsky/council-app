@@ -32,9 +32,21 @@
         <attribute name="memo" attributeType="String" defaultValueString=""/>
         <attribute name="createdAt" attributeType="Date" usesScalarValueType="NO"/>
     </entity>
+    <entity name="ScheduleEntity" representedClassName="ScheduleEntity" syncable="YES" codeGenerationType="class">
+        <attribute name="id" attributeType="UUID" usesScalarValueType="NO"/>
+        <attribute name="title" attributeType="String" defaultValueString=""/>
+        <attribute name="scheduleDate" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="endDate" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="location" attributeType="String" defaultValueString=""/>
+        <attribute name="notes" attributeType="String" defaultValueString=""/>
+        <attribute name="category" attributeType="String" defaultValueString="개인"/>
+        <attribute name="relatedName" attributeType="String" defaultValueString=""/>
+        <attribute name="createdAt" attributeType="Date" usesScalarValueType="NO"/>
+    </entity>
     <elements>
         <element name="PetitionEntity" positionX="-63" positionY="-18" width="128" height="193"/>
         <element name="BusinessCardEntity" positionX="160" positionY="-18" width="128" height="193"/>
         <element name="CallRecordEntity" positionX="383" positionY="-18" width="128" height="178"/>
+        <element name="ScheduleEntity" positionX="606" positionY="-18" width="128" height="208"/>
     </elements>
 </model>

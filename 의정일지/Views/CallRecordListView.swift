@@ -1,53 +1,61 @@
 import SwiftUI
 import CoreData
+import Contacts
+import ContactsUI
 
 struct CallRecordListView: View {
     @Environment(\.managedObjectContext) private var viewContext
+    @EnvironmentObject var userSettings: UserSettings
 
+    // Separate FetchRequest for today count only
     @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \CallRecordEntity.date, ascending: false)],
-        animation: .default
+        sortDescriptors: [],
+        predicate: NSPredicate(
+            format: "date >= %@ AND date < %@",
+            Calendar.current.startOfDay(for: Date()) as CVarArg,
+            Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: Date()))! as CVarArg
+        )
     )
-    private var records: FetchedResults<CallRecordEntity>
+    private var todayRecords: FetchedResults<CallRecordEntity>
+
+    // Separate FetchRequest for CSV export (all records, no filter)
+    @FetchRequest(
+        sortDescriptors: [NSSortDescriptor(keyPath: \CallRecordEntity.date, ascending: false)]
+    )
+    private var allRecordsForExport: FetchedResults<CallRecordEntity>
 
     @State private var searchText = ""
+    @State private var debouncedSearch = ""
+    @State private var searchTask: Task<Void, Never>?
     @State private var selectedFavorability = "전체"
     @State private var showingAddForm = false
     @State private var selectedRecord: CallRecordEntity?
     @State private var showingShareSheet = false
     @State private var csvURL: URL?
+    @State private var showingContactPicker = false
+    @State private var prefilledRecord: (name: String, phone: String)?
 
     let favorabilityFilters = ["전체", "우호", "무반응", "불만"]
 
-    var filteredRecords: [CallRecordEntity] {
-        records.filter { r in
-            let matchesSearch = searchText.isEmpty ||
-                (r.name ?? "").localizedCaseInsensitiveContains(searchText) ||
-                (r.phone ?? "").localizedCaseInsensitiveContains(searchText) ||
-                (r.content ?? "").localizedCaseInsensitiveContains(searchText)
-            let matchesFav = selectedFavorability == "전체" || r.favorability == selectedFavorability
-            return matchesSearch && matchesFav
-        }
-    }
-
-    var todayCount: Int {
-        records.filter { ($0.date ?? Date()).isToday }.count
-    }
+    var todayCount: Int { todayRecords.count }
 
     var body: some View {
         NavigationView {
             ZStack(alignment: .bottomTrailing) {
                 Color(.systemGroupedBackground).ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    // Header
+                CallRecordListContent(
+                    searchText: debouncedSearch,
+                    favorability: selectedFavorability,
+                    onSelect: { record in selectedRecord = record }
+                ) {
                     VStack(spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("전화기록")
-                                    .font(.system(size: 24, weight: .bold))
+                                    .font(.system(size: 32, weight: .bold))
                                     .foregroundColor(.white)
-                                Text("익산시의원 이도현")
+                                Text("\(userSettings.userTitle) \(userSettings.userName)")
                                     .font(.system(size: 13))
                                     .foregroundColor(.white.opacity(0.8))
                             }
@@ -65,10 +73,8 @@ struct CallRecordListView: View {
                             .cornerRadius(10)
                         }
 
-                        // Search Bar
                         HStack {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundColor(.gray)
+                            Image(systemName: "magnifyingglass").foregroundColor(.gray)
                             TextField("이름, 전화번호, 내용으로 검색", text: $searchText)
                                 .font(.system(size: 15))
                         }
@@ -76,8 +82,16 @@ struct CallRecordListView: View {
                         .padding(.vertical, 10)
                         .background(Color(.systemBackground))
                         .cornerRadius(10)
+                        .onChange(of: searchText) { _, value in
+                            searchTask?.cancel()
+                            searchTask = Task {
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                if !Task.isCancelled {
+                                    await MainActor.run { debouncedSearch = value }
+                                }
+                            }
+                        }
 
-                        // Filter Buttons
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(favorabilityFilters, id: \.self) { filter in
@@ -105,34 +119,6 @@ struct CallRecordListView: View {
                     .padding(.top, 16)
                     .padding(.bottom, 16)
                     .background(Color.navy)
-
-                    // List
-                    if filteredRecords.isEmpty {
-                        VStack(spacing: 16) {
-                            Spacer()
-                            Image(systemName: "phone.slash")
-                                .font(.system(size: 48))
-                                .foregroundColor(.gray.opacity(0.5))
-                            Text("전화 기록이 없습니다")
-                                .font(.system(size: 16))
-                                .foregroundColor(.gray)
-                            Spacer()
-                        }
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: 12) {
-                                ForEach(filteredRecords, id: \.id) { record in
-                                    CallRecordCard(record: record)
-                                        .onTapGesture {
-                                            selectedRecord = record
-                                        }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 16)
-                            .padding(.bottom, 80)
-                        }
-                    }
                 }
 
                 // FAB
@@ -150,6 +136,12 @@ struct CallRecordListView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(action: { showingContactPicker = true }) {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                            .foregroundColor(.navy)
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button(action: exportCSV) {
                         Image(systemName: "square.and.arrow.up")
@@ -157,8 +149,25 @@ struct CallRecordListView: View {
                     }
                 }
             }
+            .sheet(isPresented: $showingContactPicker) {
+                ContactPickerView { contact in
+                    let fullName = "\(contact.familyName)\(contact.givenName)".trimmingCharacters(in: .whitespaces)
+                    let name = fullName.isEmpty ? (contact.organizationName.isEmpty ? "" : contact.organizationName) : fullName
+                    let phone = contact.phoneNumbers.first?.value.stringValue ?? ""
+                    prefilledRecord = (name: name, phone: phone)
+                    showingContactPicker = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        showingAddForm = true
+                    }
+                }
+            }
             .sheet(isPresented: $showingAddForm) {
-                CallRecordFormView(record: nil)
+                if let prefilled = prefilledRecord {
+                    CallRecordFormView(record: nil, prefilledName: prefilled.name, prefilledPhone: prefilled.phone)
+                        .onDisappear { prefilledRecord = nil }
+                } else {
+                    CallRecordFormView(record: nil)
+                }
             }
             .sheet(item: $selectedRecord) { record in
                 CallRecordDetailView(record: record)
@@ -172,10 +181,75 @@ struct CallRecordListView: View {
     }
 
     private func exportCSV() {
-        let allRecords = Array(records)
+        let allRecords = Array(allRecordsForExport)
         if let url = CSVExporter.exportCallRecords(allRecords) {
             csvURL = url
             showingShareSheet = true
+        }
+    }
+}
+
+// MARK: - Call Record List Content (inner view with dynamic FetchRequest)
+struct CallRecordListContent<Header: View>: View {
+    @Environment(\.managedObjectContext) private var viewContext
+    @FetchRequest var records: FetchedResults<CallRecordEntity>
+
+    var onSelect: (CallRecordEntity) -> Void
+    let header: Header
+
+    init(searchText: String, favorability: String, onSelect: @escaping (CallRecordEntity) -> Void, @ViewBuilder header: () -> Header) {
+        self.onSelect = onSelect
+        self.header = header()
+
+        var predicates: [NSPredicate] = []
+        if !searchText.isEmpty {
+            predicates.append(NSPredicate(
+                format: "name CONTAINS[cd] %@ OR phone CONTAINS[cd] %@ OR content CONTAINS[cd] %@",
+                searchText, searchText, searchText
+            ))
+        }
+        if favorability != "전체" {
+            predicates.append(NSPredicate(format: "favorability == %@", favorability))
+        }
+        let compound = predicates.isEmpty
+            ? nil
+            : NSCompoundPredicate(andPredicateWithSubpredicates: predicates)
+
+        _records = FetchRequest(
+            sortDescriptors: [NSSortDescriptor(keyPath: \CallRecordEntity.date, ascending: false)],
+            predicate: compound,
+            animation: .default
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                header  // 헤더가 목록과 함께 스크롤
+
+                if records.isEmpty {
+                    VStack(spacing: 16) {
+                        Image(systemName: "phone.slash")
+                            .font(.system(size: 48))
+                            .foregroundColor(.gray.opacity(0.5))
+                        Text("전화 기록이 없습니다")
+                            .font(.system(size: 16))
+                            .foregroundColor(.gray)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 80)
+                } else {
+                    LazyVStack(spacing: 12) {
+                        ForEach(records, id: \.id) { record in
+                            CallRecordCard(record: record)
+                                .onTapGesture { onSelect(record) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 16)
+                    .padding(.bottom, 80)
+                }
+            }
         }
     }
 }
@@ -468,6 +542,30 @@ struct CallRecordDetailView: View {
             dismiss()
         } catch {
             print("전화기록 삭제 오류: \(error)")
+        }
+    }
+}
+
+// MARK: - Contact Picker View
+struct ContactPickerView: UIViewControllerRepresentable {
+    let onSelect: (CNContact) -> Void
+
+    func makeUIViewController(context: Context) -> CNContactPickerViewController {
+        let picker = CNContactPickerViewController()
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ vc: CNContactPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
+
+    class Coordinator: NSObject, CNContactPickerDelegate {
+        let onSelect: (CNContact) -> Void
+        init(onSelect: @escaping (CNContact) -> Void) { self.onSelect = onSelect }
+
+        func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
+            onSelect(contact)
         }
     }
 }

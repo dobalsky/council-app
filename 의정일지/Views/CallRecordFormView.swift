@@ -6,6 +6,14 @@ struct CallRecordFormView: View {
     @Environment(\.dismiss) private var dismiss
 
     let record: CallRecordEntity?
+    let prefilledName: String
+    let prefilledPhone: String
+
+    init(record: CallRecordEntity?, prefilledName: String = "", prefilledPhone: String = "") {
+        self.record = record
+        self.prefilledName = prefilledName
+        self.prefilledPhone = prefilledPhone
+    }
 
     @State private var name: String = ""
     @State private var phone: String = ""
@@ -129,13 +137,19 @@ struct CallRecordFormView: View {
     }
 
     private func loadData() {
-        guard let r = record else { return }
-        name = r.name ?? ""
-        phone = r.phone ?? ""
-        date = r.date ?? Date()
-        content = r.content ?? ""
-        favorability = r.favorability ?? "무반응"
-        memo = r.memo ?? ""
+        if let r = record {
+            // Edit mode: load from existing record
+            name = r.name ?? ""
+            phone = r.phone ?? ""
+            date = r.date ?? Date()
+            content = r.content ?? ""
+            favorability = r.favorability ?? "무반응"
+            memo = r.memo ?? ""
+        } else {
+            // New record: use prefilled values if provided
+            if !prefilledName.isEmpty { name = prefilledName }
+            if !prefilledPhone.isEmpty { phone = prefilledPhone }
+        }
     }
 
     private func saveForm() {
