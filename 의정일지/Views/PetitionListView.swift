@@ -12,71 +12,18 @@ struct PetitionListView: View {
     @State private var showingShareSheet = false
     @State private var csvURL: URL?
 
+    // 스크롤 감지 → 헤더 축소/확장 (Bool로 관리해 불필요한 리렌더 최소화)
+    @State private var isCompact: Bool = false
+
     var body: some View {
         NavigationView {
             ZStack(alignment: .bottomTrailing) {
                 Color(.systemGroupedBackground).ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // ── 헤더 (네이비) ──
-                    VStack(spacing: 12) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("민원관리")
-                                    .font(.system(size: 32, weight: .bold))
-                                    .foregroundColor(.white)
-                                Text("\(userSettings.userTitle) \(userSettings.userName)")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(.white.opacity(0.8))
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("오늘 민원")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.white.opacity(0.8))
-                                Text("\(viewModel.todayCount)건")
-                                    .font(.system(size: 28, weight: .bold))
-                                    .foregroundColor(.white)
-                            }
-                            .padding(10)
-                            .background(Color.white.opacity(0.15))
-                            .cornerRadius(10)
-                        }
-
-                        // 검색창
-                        HStack {
-                            Image(systemName: "magnifyingglass").foregroundColor(.gray)
-                            TextField("이름, 지역, 내용으로 검색", text: $viewModel.searchText)
-                                .font(.system(size: 15))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Color(.systemBackground))
-                        .cornerRadius(10)
-
-                        // 상태 필터
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(viewModel.statusFilters, id: \.self) { filter in
-                                    Button(action: { viewModel.selectedStatus = filter }) {
-                                        Text(filter)
-                                            .font(.system(size: 13, weight: .medium))
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 7)
-                                            .background(viewModel.selectedStatus == filter
-                                                        ? Color.white : Color.white.opacity(0.2))
-                                            .foregroundColor(viewModel.selectedStatus == filter
-                                                            ? .navy : .white)
-                                            .cornerRadius(20)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 16)
-                    .background(Color.navy)
+                    // ── Dynamic Sticky Header ──
+                    dynamicHeader
+                        .animation(.easeInOut(duration: 0.22), value: isCompact)
 
                     // ── UITableView ──
                     if viewModel.petitions.isEmpty {
@@ -91,9 +38,11 @@ struct PetitionListView: View {
                             Spacer()
                         }
                     } else {
-                        PetitionTableView(petitions: viewModel.petitions) { petition in
-                            selectedPetition = petition
-                        }
+                        PetitionTableView(
+                            petitions: viewModel.petitions,
+                            isCompact: $isCompact,
+                            onSelect: { selectedPetition = $0 }
+                        )
                     }
                 }
 
@@ -111,19 +60,98 @@ struct PetitionListView: View {
                 .padding(.bottom, 24)
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(action: exportCSV) {
-                        Image(systemName: "square.and.arrow.up").foregroundColor(.navy)
-                    }
-                }
-            }
             .sheet(isPresented: $showingAddForm) { PetitionFormView(petition: nil) }
             .sheet(item: $selectedPetition) { PetitionDetailView(petition: $0) }
             .sheet(isPresented: $showingShareSheet) {
                 if let url = csvURL { ShareSheet(items: [url]) }
             }
         }
+    }
+
+    // MARK: - Dynamic Header
+    @ViewBuilder
+    private var dynamicHeader: some View {
+        VStack(spacing: isCompact ? 8 : 12) {
+
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: isCompact ? 0 : 4) {
+                    Text("민원관리")
+                        .font(.system(size: isCompact ? 20 : 32, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    if !isCompact {
+                        Text("\(userSettings.userTitle) \(userSettings.userName)")
+                            .font(.system(size: 13))
+                            .foregroundColor(.white.opacity(0.8))
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+
+                Spacer()
+
+                if isCompact {
+                    // compact: 오늘 건수를 작은 뱃지로
+                    Text("오늘 \(viewModel.todayCount)건")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.2))
+                        .cornerRadius(12)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                } else {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("오늘 민원")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.8))
+                        Text("\(viewModel.todayCount)건")
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.15))
+                    .cornerRadius(10)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
+
+            // 검색창 (항상 표시)
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundColor(.gray)
+                TextField("이름, 지역, 내용으로 검색", text: $viewModel.searchText)
+                    .font(.system(size: 15))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, isCompact ? 8 : 10)
+            .background(Color(.systemBackground))
+            .cornerRadius(10)
+
+            // 필터 칩 (expanded 상태에서만 표시)
+            if !isCompact {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(viewModel.statusFilters, id: \.self) { filter in
+                            Button(action: { viewModel.selectedStatus = filter }) {
+                                Text(filter)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(viewModel.selectedStatus == filter
+                                                ? Color.white : Color.white.opacity(0.2))
+                                    .foregroundColor(viewModel.selectedStatus == filter
+                                                    ? .navy : .white)
+                                    .cornerRadius(20)
+                            }
+                        }
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, isCompact ? 10 : 16)
+        .padding(.bottom, isCompact ? 10 : 16)
+        .background(Color.navy)
     }
 
     private func exportCSV() {
@@ -137,10 +165,11 @@ struct PetitionListView: View {
 // MARK: - UITableView Wrapper
 struct PetitionTableView: UIViewRepresentable {
     let petitions: [PetitionEntity]
+    @Binding var isCompact: Bool
     let onSelect: (PetitionEntity) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(petitions: petitions, onSelect: onSelect)
+        Coordinator(petitions: petitions, isCompact: $isCompact, onSelect: onSelect)
     }
 
     func makeUIView(context: Context) -> UITableView {
@@ -148,28 +177,42 @@ struct PetitionTableView: UIViewRepresentable {
         tv.register(PetitionCell.self, forCellReuseIdentifier: PetitionCell.reuseID)
         tv.dataSource = context.coordinator
         tv.delegate   = context.coordinator
-        tv.backgroundColor = UIColor.systemGroupedBackground
-        tv.separatorStyle  = .none
-        tv.rowHeight           = UITableView.automaticDimension
-        tv.estimatedRowHeight  = 110
-        tv.contentInset        = UIEdgeInsets(top: 0, left: 0, bottom: 80, right: 0)
+        tv.backgroundColor    = UIColor.systemGroupedBackground
+        tv.separatorStyle     = .none
+        tv.rowHeight          = UITableView.automaticDimension
+        tv.estimatedRowHeight = 110
+        tv.contentInset       = UIEdgeInsets(top: 0, left: 0, bottom: 80, right: 0)
         return tv
     }
 
     func updateUIView(_ tv: UITableView, context: Context) {
-        context.coordinator.petitions = petitions
-        context.coordinator.onSelect  = onSelect
-        tv.reloadData()
+        let coordinator = context.coordinator
+        coordinator.onSelect  = onSelect
+        coordinator.isCompact = $isCompact
+
+        // petitions가 실제로 바뀔 때만 reloadData
+        let newIDs = petitions.map(\.objectID)
+        if coordinator.petitionIDs != newIDs {
+            coordinator.petitionIDs = newIDs
+            coordinator.petitions   = petitions
+            tv.reloadData()
+        }
     }
 
     // MARK: Coordinator
     class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
         var petitions: [PetitionEntity]
+        var petitionIDs: [NSManagedObjectID] = []
+        var isCompact: Binding<Bool>
         var onSelect: (PetitionEntity) -> Void
 
-        init(petitions: [PetitionEntity], onSelect: @escaping (PetitionEntity) -> Void) {
-            self.petitions = petitions
-            self.onSelect  = onSelect
+        init(petitions: [PetitionEntity],
+             isCompact: Binding<Bool>,
+             onSelect: @escaping (PetitionEntity) -> Void) {
+            self.petitions   = petitions
+            self.petitionIDs = petitions.map(\.objectID)
+            self.isCompact   = isCompact
+            self.onSelect    = onSelect
         }
 
         func tableView(_ tv: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -186,6 +229,20 @@ struct PetitionTableView: UIViewRepresentable {
         func tableView(_ tv: UITableView, didSelectRowAt indexPath: IndexPath) {
             tv.deselectRow(at: indexPath, animated: true)
             onSelect(petitions[indexPath.row])
+        }
+
+        // Hysteresis: 축소 80pt / 확장 40pt → 경계 오실레이션 방지
+        // rubber band(음수 offset) 는 완전히 무시
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            let offset = scrollView.contentOffset.y
+            guard offset >= 0 else { return }          // rubber band 무시
+
+            let current = isCompact.wrappedValue
+            if !current && offset > 80 {
+                DispatchQueue.main.async { self.isCompact.wrappedValue = true }
+            } else if current && offset < 40 {
+                DispatchQueue.main.async { self.isCompact.wrappedValue = false }
+            }
         }
     }
 }
